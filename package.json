@@ -1,0 +1,23 @@
+{
+  "name": "ecosort-server",
+  "version": "1.0.0",
+  "description": "Express + Mongoose REST API for EcoSort — Smart Waste Collection & Recycling Platform",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "seed": "node scripts/seed.js"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.10.1",
+    "stripe": "^17.6.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
