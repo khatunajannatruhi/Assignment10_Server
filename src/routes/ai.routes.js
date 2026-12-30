@@ -68,29 +68,74 @@ router.post('/ai/chat', async (req, res, next) => {
     }
     contents.push({ role: 'user', parts: [{ text: message }] });
 
-    const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      model
-    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const candidateModels = [
+      ...new Set([
+        process.env.GEMINI_MODEL || 'gemini-3-flash-preview',
+        'gemini-3-flash-preview',
+        'gemini-3.1-flash-lite',
+        'gemini-3.5-flash-lite',
+      ]),
+    ];
 
-    const aiRes = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        system_instruction: {
-          parts: [{ text: BASE_SYSTEM_INSTRUCTION + categoryContext }],
-        },
-        contents,
-        generationConfig: {
-          temperature: 0.5,
-          maxOutputTokens: 700,
-        },
-      }),
-    });
+    let data = null;
+    let lastStatus = 502;
+    let succeeded = false;
+    let usedModel = candidateModels[0];
 
-    const data = await aiRes.json();
-    if (!aiRes.ok) {
-      return res.status(aiRes.status === 429 ? 429 : 502).json({
+    for (const model of candidateModels) {
+      usedModel = model;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 10000);
+
+      try {
+        const aiRes = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            system_instruction: {
+              parts: [{ text: BASE_SYSTEM_INSTRUCTION + categoryContext }],
+            },
+            contents,
+            generationConfig: {
+              temperature: 0.5,
+              maxOutputTokens: 2048,
+            },
+          }),
+          signal: controller.signal,
+        });
+
+        data = await aiRes.json();
+        lastStatus = aiRes.status;
+
+        if (aiRes.ok) {
+          succeeded = true;
+          break;
+        }
+
+        const errMsg = String(data?.error?.message || '').toLowerCase();
+        const shouldFallback =
+          [404, 429, 500, 502, 503, 504].includes(aiRes.status) ||
+          errMsg.includes('no longer available') ||
+          errMsg.includes('not found') ||
+          errMsg.includes('not supported') ||
+          errMsg.includes('high demand');
+        if (!shouldFallback) {
+          break;
+        }
+      } catch (fetchErr) {
+        lastStatus = 504;
+        data = { error: { message: fetchErr?.message || 'AI request timed out.' } };
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    }
+
+    if (!succeeded) {
+      return res.status(lastStatus === 429 ? 429 : 502).json({
         message: data?.error?.message || 'AI assistant failed to generate a response.',
         code: 'AI_UPSTREAM_ERROR',
       });
@@ -102,7 +147,7 @@ router.post('/ai/chat', async (req, res, next) => {
         .join('')
         .trim() || 'I could not generate a response right now. Please try asking again.';
 
-    return res.json({ reply, model });
+    return res.json({ reply, model: usedModel });
   } catch (err) {
     return next(err);
   }
